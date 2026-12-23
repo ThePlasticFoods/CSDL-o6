@@ -211,6 +211,8 @@ FOR EACH ROW EXECUTE FUNCTION fn_kiem_tra_mon_cung_nha_hang();
 -- QT-13 & QT-14: Kiểm tra vòng đời trạng thái đơn hàng & điều phối tài xế
 CREATE OR REPLACE FUNCTION fn_kiem_tra_trang_thai_don_hang()
 RETURNS TRIGGER AS $$
+DECLARE
+    v_tt_tai_xe VARCHAR(20);
 BEGIN
     IF TG_OP = 'UPDATE' AND OLD.trang_thai_don IS DISTINCT FROM NEW.trang_thai_don THEN
         IF OLD.trang_thai_don IN ('HoanThanh', 'DaHuy') THEN
@@ -233,6 +235,14 @@ BEGIN
         IF NEW.trang_thai_don NOT IN ('DangChuanBi', 'DangGiao', 'HoanThanh') THEN
             RAISE EXCEPTION 'Vi phạm QT-14: Chỉ gán tài xế khi đơn đang ở trạng thái DangChuanBi trở đi'
                 USING ERRCODE = 'P0001';
+        END IF;
+        IF NEW.trang_thai_don = 'DangChuanBi' THEN
+            SELECT trang_thai_san_sang INTO v_tt_tai_xe
+            FROM tai_xe WHERE ma_tai_xe = NEW.ma_tai_xe;
+            IF v_tt_tai_xe IS DISTINCT FROM 'SanSang' THEN
+                RAISE EXCEPTION 'Vi phạm QT-14: Tài xế (%) không ở trạng thái SanSang (hiện tại: %)',
+                    NEW.ma_tai_xe, v_tt_tai_xe USING ERRCODE = 'P0001';
+            END IF;
         END IF;
     END IF;
     RETURN NEW;

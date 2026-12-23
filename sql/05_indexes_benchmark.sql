@@ -94,10 +94,15 @@ SELECT ma_mon, ten_mon, don_gia
 FROM mon_an
 WHERE ma_nha_hang = 120 AND ma_danh_muc = 5 AND trang_thai_phuc_vu = 'ConMon';
 
--- Đo tốc độ ghi (INSERT) trước chỉ mục
+-- Đo tốc độ ghi (INSERT & UPDATE) trước chỉ mục
 EXPLAIN (ANALYZE, BUFFERS)
 INSERT INTO don_hang (ma_khach_hang, ma_nha_hang, dia_chi_giao, phi_giao_hang, tong_tien, trang_thai_don)
 VALUES (100, 10, 'Test insert speed', 15000, 80000, 'ChoXacNhan');
+
+EXPLAIN (ANALYZE, BUFFERS)
+UPDATE don_hang
+SET trang_thai_don = 'DangChuanBi'
+WHERE ma_don_hang = 100001;
 
 -- ============================================================================
 -- PHẦN C: TẠO CHỈ MỤC TỐI ƯU (MỤC 6.2)
@@ -123,6 +128,12 @@ SELECT ma_mon, ten_mon, don_gia
 FROM mon_an
 WHERE ma_nha_hang = 120 AND ma_danh_muc = 5 AND trang_thai_phuc_vu = 'ConMon';
 
+-- Đo tốc độ ghi (INSERT & UPDATE) sau chỉ mục
 EXPLAIN (ANALYZE, BUFFERS)
 INSERT INTO don_hang (ma_khach_hang, ma_nha_hang, dia_chi_giao, phi_giao_hang, tong_tien, trang_thai_don)
 VALUES (100, 10, 'Test insert speed with index', 15000, 80000, 'ChoXacNhan');
+
+EXPLAIN (ANALYZE, BUFFERS)
+UPDATE don_hang
+SET trang_thai_don = 'DangChuanBi'
+WHERE ma_don_hang = 100002;

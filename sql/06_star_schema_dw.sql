@@ -76,9 +76,10 @@ CREATE TABLE dw.fact_chi_tiet_dat_mon (
     trang_thai_don    VARCHAR(20) NOT NULL,
     so_luong          INT NOT NULL,
     don_gia_dat       NUMERIC(12,2) NOT NULL,
-    doanh_thu_mon     NUMERIC(12,2) NOT NULL,
-    phi_giao_phan_bo  NUMERIC(12,2) NOT NULL DEFAULT 0,
-    doanh_thu_thuan   NUMERIC(12,2) NOT NULL
+    doanh_thu_mon      NUMERIC(12,2) NOT NULL,
+    phi_giao_phan_bo   NUMERIC(12,2) NOT NULL DEFAULT 0,
+    tien_giam_phan_bo  NUMERIC(12,2) NOT NULL DEFAULT 0,
+    doanh_thu_thuan    NUMERIC(12,2) NOT NULL
 );
 
 -- Nạp dữ liệu ETL từ lược đồ OLTP (public -> dw)
@@ -96,14 +97,22 @@ ON CONFLICT (ngay_day_du) DO NOTHING;
 
 INSERT INTO dw.dim_khach_hang (ma_khach_hang, ho_ten, hang_thanh_vien, khu_vuc_dia_chi)
 SELECT kh.ma_khach_hang, nd.ho_ten, kh.hang_thanh_vien,
-       split_part(kh.dia_chi_mac_dinh, ',', array_length(string_to_array(kh.dia_chi_mac_dinh, ','), 1))
+       CASE
+           WHEN array_length(string_to_array(kh.dia_chi_mac_dinh, ','), 1) >= 2
+           THEN trim(split_part(kh.dia_chi_mac_dinh, ',', array_length(string_to_array(kh.dia_chi_mac_dinh, ','), 1) - 1))
+           ELSE trim(kh.dia_chi_mac_dinh)
+       END
 FROM public.khach_hang kh
 JOIN public.nguoi_dung nd ON kh.ma_nguoi_dung = nd.ma_nguoi_dung
 ON CONFLICT (ma_khach_hang) DO NOTHING;
 
 INSERT INTO dw.dim_nha_hang (ma_nha_hang, ten_nha_hang, khu_vuc_quan, trang_thai)
 SELECT nh.ma_nha_hang, nh.ten_nha_hang,
-       split_part(nh.dia_chi, ',', array_length(string_to_array(nh.dia_chi, ','), 1)),
+       CASE
+           WHEN array_length(string_to_array(nh.dia_chi, ','), 1) >= 2
+           THEN trim(split_part(nh.dia_chi, ',', array_length(string_to_array(nh.dia_chi, ','), 1) - 1))
+           ELSE trim(nh.dia_chi)
+       END,
        nh.trang_thai
 FROM public.nha_hang nh
 ON CONFLICT (ma_nha_hang) DO NOTHING;
@@ -128,20 +137,51 @@ ON CONFLICT (ma_khuyen_mai) DO NOTHING;
 
 INSERT INTO dw.fact_chi_tiet_dat_mon (
     sk_thoi_gian, sk_khach_hang, sk_nha_hang, sk_mon_an, sk_tai_xe, sk_khuyen_mai,
-    ma_don_hang, trang_thai_don, so_luong, don_gia_dat, doanh_thu_mon, phi_giao_phan_bo, doanh_thu_thuan
+    ma_don_hang, trang_thai_don, so_luong, don_gia_dat,
+    doanh_thu_mon, phi_giao_phan_bo, tien_giam_phan_bo, doanh_thu_thuan
+)
+WITH ct_tinh_toan AS (
+    SELECT
+        ct.ma_don_hang,
+        ct.ma_mon,
+        ct.so_luong,
+        ct.don_gia_dat,
+        ct.thanh_tien,
+        COUNT(*) OVER (PARTITION BY ct.ma_don_hang) AS so_dong_trong_don,
+        SUM(ct.thanh_tien) OVER (PARTITION BY ct.ma_don_hang) AS tong_mon_trong_don,
+        dh.phi_giao_hang,
+        km.loai_giam,
+        km.gia_tri_giam
+    FROM public.chi_tiet_don_hang ct
+    JOIN public.don_hang dh ON ct.ma_don_hang = dh.ma_don_hang
+    LEFT JOIN public.khuyen_mai km ON dh.ma_khuyen_mai = km.ma_khuyen_mai
+),
+ct_phan_bo AS (
+    SELECT
+        *,
+        ROUND(phi_giao_hang / so_dong_trong_don, 2) AS phi_giao_phan_bo,
+        CASE
+            WHEN loai_giam = 'PhanTram'
+                THEN ROUND((tong_mon_trong_don * gia_tri_giam / 100.0) * (thanh_tien / NULLIF(tong_mon_trong_don, 0)), 2)
+            WHEN loai_giam = 'SoTienCoDinh'
+                THEN ROUND(gia_tri_giam * (thanh_tien / NULLIF(tong_mon_trong_don, 0)), 2)
+            ELSE 0
+        END AS tien_giam_phan_bo
+    FROM ct_tinh_toan
 )
 SELECT
     dtg.sk_thoi_gian, dkh.sk_khach_hang, dnh.sk_nha_hang, dma.sk_mon_an, dtx.sk_tai_xe, dkm.sk_khuyen_mai,
-    dh.ma_don_hang, dh.trang_thai_don, ct.so_luong, ct.don_gia_dat,
-    ct.thanh_tien,
-    ROUND(dh.phi_giao_hang / COUNT(*) OVER (PARTITION BY dh.ma_don_hang), 2),
-    ct.thanh_tien
-FROM public.chi_tiet_don_hang ct
-JOIN public.don_hang dh          ON ct.ma_don_hang = dh.ma_don_hang
+    dh.ma_don_hang, dh.trang_thai_don, pb.so_luong, pb.don_gia_dat,
+    pb.thanh_tien,
+    pb.phi_giao_phan_bo,
+    pb.tien_giam_phan_bo,
+    GREATEST(pb.thanh_tien - pb.tien_giam_phan_bo, 0) AS doanh_thu_thuan
+FROM ct_phan_bo pb
+JOIN public.don_hang dh          ON pb.ma_don_hang = dh.ma_don_hang
 JOIN dw.dim_thoi_gian dtg        ON dh.thoi_gian_dat::DATE = dtg.ngay_day_du
 JOIN dw.dim_khach_hang dkh       ON dh.ma_khach_hang = dkh.ma_khach_hang
 JOIN dw.dim_nha_hang dnh         ON dh.ma_nha_hang = dnh.ma_nha_hang
-JOIN dw.dim_mon_an dma           ON ct.ma_mon = dma.ma_mon
+JOIN dw.dim_mon_an dma           ON pb.ma_mon = dma.ma_mon
 LEFT JOIN dw.dim_tai_xe dtx      ON dh.ma_tai_xe = dtx.ma_tai_xe
 LEFT JOIN dw.dim_khuyen_mai dkm  ON dh.ma_khuyen_mai = dkm.ma_khuyen_mai;
 
@@ -153,18 +193,21 @@ LEFT JOIN dw.dim_khuyen_mai dkm  ON dh.ma_khuyen_mai = dkm.ma_khuyen_mai;
 SELECT dtg.nam, dtg.quy, dtg.thang,
        COUNT(DISTINCT f.ma_don_hang) AS so_don,
        SUM(f.so_luong)               AS tong_mon_ban,
-       SUM(f.doanh_thu_mon)          AS tong_doanh_thu_mon
+       SUM(f.doanh_thu_mon)          AS tong_doanh_thu_mon,
+       SUM(f.tien_giam_phan_bo)      AS tong_giam_gia,
+       SUM(f.doanh_thu_thuan)        AS tong_doanh_thu_thuan
 FROM dw.fact_chi_tiet_dat_mon f
 JOIN dw.dim_thoi_gian dtg ON f.sk_thoi_gian = dtg.sk_thoi_gian
 WHERE f.trang_thai_don = 'HoanThanh'
 GROUP BY ROLLUP (dtg.nam, dtg.quy, dtg.thang)
 ORDER BY dtg.nam, dtg.quy, dtg.thang;
 
--- OLAP 2 (CUBE): Phân tích doanh thu theo khu vực nhà hàng và danh mục món cha
+-- OLAP 2 (CUBE): Phân tích doanh thu theo khu vực quận nhà hàng và danh mục món cha
 SELECT COALESCE(dnh.khu_vuc_quan, 'TẤT CẢ KHU VỰC') AS khu_vuc,
        COALESCE(dma.ten_danh_muc_cha, 'TẤT CẢ DANH MỤC') AS danh_muc_cha,
-       SUM(f.so_luong)      AS tong_so_luong,
-       SUM(f.doanh_thu_mon) AS doanh_thu
+       SUM(f.so_luong)        AS tong_so_luong,
+       SUM(f.doanh_thu_mon)   AS doanh_thu,
+       SUM(f.doanh_thu_thuan) AS doanh_thu_thuan
 FROM dw.fact_chi_tiet_dat_mon f
 JOIN dw.dim_nha_hang dnh ON f.sk_nha_hang = dnh.sk_nha_hang
 JOIN dw.dim_mon_an dma   ON f.sk_mon_an = dma.sk_mon_an
@@ -183,7 +226,31 @@ WHERE f.trang_thai_don = 'HoanThanh'
 GROUP BY GROUPING SETS ((dkh.hang_thanh_vien, dnh.ten_nha_hang))
 ORDER BY dkh.hang_thanh_vien, thu_hang_trong_hang;
 
--- OLAP 4: So sánh hành vi đặt món giữa ngày thường và cuối tuần theo hạng thành viên
+-- OLAP 4: Đo lường hiệu quả doanh số giữa đơn có mã khuyến mãi và không dùng mã (dùng dim_khuyen_mai)
+WITH phan_nhom_km AS (
+    SELECT
+        CASE WHEN dkm.sk_khuyen_mai IS NOT NULL THEN 'Có dùng khuyến mãi' ELSE 'Không dùng khuyến mãi' END AS nhom_don,
+        COALESCE(dkm.ma_code, 'KHONG_MA') AS ma_code,
+        f.ma_don_hang,
+        f.doanh_thu_mon,
+        f.tien_giam_phan_bo,
+        f.doanh_thu_thuan
+    FROM dw.fact_chi_tiet_dat_mon f
+    LEFT JOIN dw.dim_khuyen_mai dkm ON f.sk_khuyen_mai = dkm.sk_khuyen_mai
+    WHERE f.trang_thai_don = 'HoanThanh'
+)
+SELECT
+    COALESCE(nhom_don, 'TỔNG CỘNG') AS nhom_don,
+    COALESCE(ma_code, 'TẤT CẢ MÃ')  AS ma_code,
+    COUNT(DISTINCT ma_don_hang)     AS so_don,
+    SUM(doanh_thu_mon)              AS doanh_thu_truoc_giam,
+    SUM(tien_giam_phan_bo)          AS tong_tien_giam,
+    SUM(doanh_thu_thuan)            AS doanh_thu_thuan
+FROM phan_nhom_km
+GROUP BY ROLLUP (nhom_don, ma_code)
+ORDER BY (nhom_don IS NULL), nhom_don, (ma_code IS NULL), doanh_thu_thuan DESC;
+
+-- OLAP 5: So sánh hành vi đặt món giữa ngày thường và cuối tuần theo hạng thành viên
 SELECT dkh.hang_thanh_vien,
        CASE WHEN dtg.la_cuoi_tuan THEN 'Cuối tuần' ELSE 'Ngày thường' END AS loai_ngay,
        COUNT(DISTINCT f.ma_don_hang) AS so_don,
@@ -194,3 +261,14 @@ JOIN dw.dim_thoi_gian dtg  ON f.sk_thoi_gian = dtg.sk_thoi_gian
 WHERE f.trang_thai_don = 'HoanThanh'
 GROUP BY dkh.hang_thanh_vien, dtg.la_cuoi_tuan
 ORDER BY dkh.hang_thanh_vien, loai_ngay;
+
+-- OLAP 6: Hiệu suất giao hàng theo tài xế và loại xe (dùng dim_tai_xe)
+SELECT dtx.loai_xe, dtx.ho_ten,
+       COUNT(DISTINCT f.ma_don_hang) AS so_don_hoan_thanh,
+       SUM(f.phi_giao_phan_bo)       AS tong_phi_ship,
+       SUM(f.doanh_thu_thuan)        AS doanh_thu_thuan_giao
+FROM dw.fact_chi_tiet_dat_mon f
+JOIN dw.dim_tai_xe dtx ON f.sk_tai_xe = dtx.sk_tai_xe
+WHERE f.trang_thai_don = 'HoanThanh'
+GROUP BY dtx.loai_xe, dtx.ho_ten
+ORDER BY so_don_hoan_thanh DESC, tong_phi_ship DESC;

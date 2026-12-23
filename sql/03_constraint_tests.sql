@@ -54,16 +54,21 @@ EXCEPTION WHEN check_violation THEN
 END $$;
 
 -- 6. Kiểm tra DEFAULT hoạt động đúng khi bỏ qua cột có giá trị mặc định
+-- (Dùng ngoại lệ subtransaction nội bộ để tự hoàn tác an toàn cả trong pgAdmin lẫn khi bọc transaction)
 DO $$
 DECLARE
     v_tt VARCHAR(20);
 BEGIN
-    INSERT INTO mon_an(ma_nha_hang, ma_danh_muc, ten_mon, don_gia)
-    VALUES (1, 11, 'Phở kiểm thử DEFAULT', 50000)
-    RETURNING trang_thai_phuc_vu INTO v_tt;
-    ASSERT v_tt = 'ConMon', 'DEFAULT trang_thai_phuc_vu không khớp!';
-    RAISE NOTICE 'TEST 6 PASS [DF]: Giá trị mặc định trang_thai_phuc_vu = %', v_tt;
-    ROLLBACK;
+    BEGIN
+        INSERT INTO mon_an(ma_nha_hang, ma_danh_muc, ten_mon, don_gia)
+        VALUES (1, 11, 'Phở kiểm thử DEFAULT', 50000)
+        RETURNING trang_thai_phuc_vu INTO v_tt;
+        ASSERT v_tt = 'ConMon', 'DEFAULT trang_thai_phuc_vu không khớp!';
+        RAISE NOTICE 'TEST 6 PASS [DF]: Giá trị mặc định trang_thai_phuc_vu = %', v_tt;
+        RAISE EXCEPTION 'ROLLBACK_TEST_6' USING ERRCODE = 'P9999';
+    EXCEPTION WHEN SQLSTATE 'P9999' THEN
+        NULL; -- Tự động rollback dòng kiểm thử vừa chèn
+    END;
 END $$;
 
 -- 7. Vi phạm QT-09 (Chọn món thuộc nhà hàng khác với nhà hàng của đơn) -> P0001
@@ -95,4 +100,14 @@ BEGIN
     RAISE EXCEPTION 'LỖI TEST 9: Đáng lẽ phải chặn QT-19!';
 EXCEPTION WHEN raise_exception THEN
     RAISE NOTICE 'TEST 9 PASS [QT-19 - P0001]: %', SQLERRM;
+END $$;
+
+-- 10. Vi phạm QT-14 (Gán tài xế đang NgoaiTuyen cho đơn DangChuanBi) -> P0001
+DO $$
+BEGIN
+    -- Đơn 29 đang ChoXacNhan, tài xế 6 đang NgoaiTuyen
+    UPDATE don_hang SET ma_tai_xe = 6, trang_thai_don = 'DangChuanBi' WHERE ma_don_hang = 29;
+    RAISE EXCEPTION 'LỖI TEST 10: Đáng lẽ phải chặn QT-14!';
+EXCEPTION WHEN raise_exception THEN
+    RAISE NOTICE 'TEST 10 PASS [QT-14 - P0001]: %', SQLERRM;
 END $$;

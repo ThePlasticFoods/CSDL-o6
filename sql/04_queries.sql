@@ -203,20 +203,30 @@ WHERE nh.trang_thai = 'DangMoCua'
   )
 ORDER BY nh.ma_nha_hang;
 
--- Q19 (Giao dịch Transaction): Quy trình đặt một đơn hàng mới hoàn chỉnh (tạo đơn + chi tiết + trừ lượt KM + tạo thanh toán)
+-- Q19 (Giao dịch Transaction): Quy trình đặt một đơn hàng mới hoàn chỉnh (tạo đơn + chi tiết + trừ lượt KM có kiểm tra ROW_COUNT + tạo thanh toán)
 BEGIN;
-WITH don_moi AS (
+DO $$
+DECLARE
+    v_ma_don_hang INT;
+    v_so_dong_km  INT;
+BEGIN
     INSERT INTO don_hang (ma_khach_hang, ma_nha_hang, ma_khuyen_mai, dia_chi_giao, phi_giao_hang, tong_tien, trang_thai_don)
     VALUES (1, 1, 1, '12 Nghiêm Xuân Yêm, Hoàng Mai', 15000, 105000, 'ChoXacNhan')
-    RETURNING ma_don_hang
-)
-INSERT INTO chi_tiet_don_hang (ma_don_hang, ma_mon, so_luong, don_gia_dat, ghi_chu_mon)
-SELECT ma_don_hang, 1, 2, 55000, 'Thêm hành lá' FROM don_moi;
+    RETURNING ma_don_hang INTO v_ma_don_hang;
 
-UPDATE khuyen_mai
-SET so_luot_da_dung = so_luot_da_dung + 1
-WHERE ma_khuyen_mai = 1 AND so_luot_da_dung < so_luot_toi_da;
+    INSERT INTO chi_tiet_don_hang (ma_don_hang, ma_mon, so_luong, don_gia_dat, ghi_chu_mon)
+    VALUES (v_ma_don_hang, 1, 2, 55000, 'Thêm hành lá');
 
-INSERT INTO thanh_toan (ma_don_hang, phuong_thuc, so_tien, trang_thai_tt, ma_giao_dich_tham_chieu)
-VALUES (currval('don_hang_ma_don_hang_seq'), 'ViDienTu', 105000, 'DaThanhToan', 'MOMO_TEST_TX999');
+    UPDATE khuyen_mai
+    SET so_luot_da_dung = so_luot_da_dung + 1
+    WHERE ma_khuyen_mai = 1 AND so_luot_da_dung < so_luot_toi_da;
+    GET DIAGNOSTICS v_so_dong_km = ROW_COUNT;
+
+    IF v_so_dong_km = 0 THEN
+        RAISE EXCEPTION 'Mã khuyến mãi đã hết lượt sử dụng — hủy toàn bộ giao dịch!';
+    END IF;
+
+    INSERT INTO thanh_toan (ma_don_hang, phuong_thuc, so_tien, trang_thai_tt, ma_giao_dich_tham_chieu)
+    VALUES (v_ma_don_hang, 'ViDienTu', 105000, 'DaThanhToan', 'MOMO_TEST_TX999');
+END $$;
 ROLLBACK;
