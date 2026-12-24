@@ -1,0 +1,47 @@
+Đang ở DB thứ 2 (**`food_platform_bench`**) và đã xong `01_ddl.sql` thì bạn mở [05_indexes_benchmark.sql](file:///D:/1.Important%20stuffs/!ALL%20IN%201/C++/!IT%20-%20University/CSDL/!HW/13.%20Day%2013%20-%20BTL/CSDL-o7/sql/05_indexes_benchmark.sql) rồi làm **theo 5 bước bôi đen** dưới đây (vừa tránh lỗi `25001`, vừa xem được đủ cả 8 kết quả `EXPLAIN`):
+
+### Bước 0 (kiểm tra 2 giây)
+- Nhìn thanh tiêu đề tab Query Tool: đảm bảo đúng **`food_platform_bench`**.
+- Nhìn cạnh nút **Execute (`F5`)** → mũi tên xuống → đảm bảo **Auto commit đã tick**.
+- *(Nếu trước đó từng bấm lỗi `25001`, chạy riêng `ROLLBACK;` một lần trước.)*
+
+### Bước 1 — Nạp 100.000 đơn & 300.000 chi tiết (dòng 8 → 78)
+Bôi đen từ **`TRUNCATE danh_gia...`** đến hết dòng:
+```sql
+ALTER TABLE chi_tiet_don_hang ENABLE TRIGGER trg_ctdh_kiem_tra_nha_hang;
+```
+Bấm **`F5`**. Chờ vài giây đến khi tab `Messages` báo thành công (`INSERT 0 300000`, `ALTER TABLE`).
+
+### Bước 2 — Chạy RIÊNG dòng 79 (chỗ dễ dính lỗi `25001`)
+Bôi đen **đúng 1 dòng**:
+```sql
+VACUUM ANALYZE;
+```
+Bấm **`F5`**. Thấy báo `VACUUM` là xong. *(Nếu pgAdmin vẫn báo `25001`, chạy `ANALYZE;` thay thế là đủ.)*
+
+### Bước 3 — Đo **TRƯỚC** khi có chỉ mục (dòng 84 → 102)
+Bôi đen **chạy từng lệnh `EXPLAIN (ANALYZE, BUFFERS) ... ;` một** (vì pgAdmin chỉ hiện kết quả của câu cuối nếu chạy gộp):
+1. **Đọc 1** (`don_hang`, `ma_khach_hang = 2500`) — ghi lại `Execution Time` & `Buffers`.
+2. **Đọc 2** (`mon_an`, `ma_nha_hang = 120 ...`) — ghi lại `Execution Time` & `Buffers`.
+3. **Ghi INSERT** (tạo đơn `100001`, `ChoXacNhan`).
+4. **Ghi UPDATE** (sửa đơn `100001` → `DangChuanBi`).
+
+> **Chú ý:** phải chạy lệnh **INSERT trước rồi mới UPDATE `100001`**, vì đơn `100001` vừa được lệnh INSERT tạo ra!
+
+### Bước 4 — Tạo 4 chỉ mục (dòng 107 → 111)
+Bôi đen cả 5 dòng **Phần C** (`4` lệnh `CREATE INDEX` + `ANALYZE;`) rồi bấm **`F5`**.
+
+### Bước 5 — Đo **SAU** khi có chỉ mục (dòng 116 → 139)
+Chạy **từng lệnh `EXPLAIN` một** theo đúng thứ tự:
+1. **Đọc 1** (`don_hang`, `ma_khach_hang = 2500`) → sẽ thấy dùng `idx_don_hang_khach_tg`.
+2. **Đọc 2** (`mon_an`, `ma_nha_hang = 120 ...`) → sẽ thấy dùng `idx_mon_an_nh_dm_tt`.
+3. **Ghi INSERT** (tạo đơn `100002`, `ChoXacNhan`).
+4. **Ghi UPDATE** (sửa đơn `100002` → `DangChuanBi`).
+
+---
+
+### Kết quả tham khảo để đối chiếu nhanh
+Theo log máy đã chạy trước ([05_indexes_benchmark.txt](file:///D:/1.Important%20stuffs/!ALL%20IN%201/C++/!IT%20-%20University/CSDL/!HW/13.%20Day%2013%20-%20BTL/CSDL-o7/docs/pg_logs/05_indexes_benchmark.txt)):
+- **Đọc 1:** `1,823 ms` (288 buffers) → **`0,084 ms`** (13 buffers)
+- **Đọc 2:** `0,964 ms` (133 buffers) → **`0,039 ms`** (3 buffers)
+- **INSERT / UPDATE:** số trên máy bạn có thể chênh vài phần nghìn ms tùy CPU/RAM và cache, miễn **Đọc 1 & Đọc 2 sau index giảm mạnh thời gian và số buffers** là chuẩn 100%.
